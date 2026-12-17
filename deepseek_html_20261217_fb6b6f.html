@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<style>
+*{box-sizing:border-box}html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#071c2a;font-family:Arial,sans-serif}
+#renderCanvas{width:100%;height:100%;display:block;touch-action:none;outline:none}
+.top{position:fixed;left:12px;top:12px;z-index:5;color:#fff;background:rgba(5,22,34,.75);border:1px solid #ffffff30;border-radius:12px;padding:9px 12px;font-size:13px;line-height:1.45;pointer-events:none}
+.controls{position:fixed;right:12px;bottom:18px;z-index:6}
+button{border:1px solid #ffffff40;border-radius:12px;padding:12px 15px;background:#082331e8;color:white;font-size:14px;font-weight:700}
+#loading{position:fixed;inset:0;display:grid;place-items:center;z-index:10;color:white;background:#071c2a}
+#levelInfo{position:fixed;left:12px;bottom:18px;z-index:6;color:#ffe8a3;background:rgba(5,22,34,.85);border:1px solid #ffffff30;border-radius:12px;padding:9px 12px;font-size:13px;font-weight:700}
+</style>
+</head>
+<body>
+<div class="top"><b>LOST ISLAND · FAZ A.12</b><br>Tek parmak: adayı döndür / eğ<br>İki parmak: yakınlaştır / uzaklaştır</div>
+<canvas id="renderCanvas"></canvas>
+<div id="levelInfo">Seviye: <span id="lvlVal">1</span> · Bölge: <span id="lvlRegion">Başlangıç Koyu</span></div>
+<div class="controls"><button id="resetCamera">Kamerayı Sıfırla</button></div>
+<div id="loading">Ada hazırlanıyor…</div>
+<script>
+(() => {
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: false, stencil: true, antialias: true });
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(.025, .12, .18, 1);
+scene.fogMode = BABYLON.Scene.FOGMODE_EXP2;
+scene.fogDensity = .0035;
+scene.fogColor = new BABYLON.Color3(.025, .12, .18);
+
+// ---------- KAMERA ----------
+// Başlangıç: adayı uzaktan görebilecek mesafe
+const camera = new BABYLON.ArcRotateCamera("camera", -Math.PI / 2, 1.08, 120, new BABYLON.Vector3(0, 3, 0), scene);
+camera.lowerRadiusLimit = 40;
+camera.upperRadiusLimit = 250;
+camera.lowerBetaLimit = .38;
+camera.upperBetaLimit = 1.48;
+camera.inertia = 0;
+camera.panningSensibility = 0;
+camera.detachControl();
+
+// ---------- IŞIK ----------
+const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
+hemi.intensity = .88;
+const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-.55, -1, -.35), scene);
+sun.position = new BABYLON.Vector3(60, 100, 45);
+sun.intensity = 1.05;
+
+// ---------- MATERYALLER ----------
+function material(name, hex) {
+    const m = new BABYLON.StandardMaterial(name, scene);
+    m.diffuseColor = BABYLON.Color3.FromHexString(hex);
+    m.specularColor = new BABYLON.Color3(.06, .06, .06);
+    return m;
+}
+const rockMat = material("rock", "#514b43");
+const trunkMat = material("trunk", "#68452b");
+const leafMat = material("leaves", "#2d713e");
+const leaf2 = material("light leaves", "#438d4c");
+const seaMat = material("sea", "#17627a");
+seaMat.diffuseColor = new BABYLON.Color3(.035, .27, .36);
+const sea = BABYLON.MeshBuilder.CreateCylinder("ocean", { diameter: 600, height: 1.6, tessellation: 96 }, scene);
+sea.position.y = -2.4;
+sea.material = seaMat;
+
+// ---------- BÜYÜK ADA VERİSİ ----------
+const ISLAND_RADIUS = 50;
+const hills = [
+    { x: -22, z: -28, h: 22, s: 9 },
+    { x: 18, z: -30, h: 18, s: 8 },
+    { x: -2, z: -18, h: 14, s: 6 },
+    { x: 10, z: 5, h: -1.5, s: 6 },
+    { x: -15, z: 10, h: -1.2, s: 5 },
+    { x: 32, z: 8, h: 9, s: 6 },
+    { x: 28, z: -10, h: 11, s: 5 },
+    { x: -28, z: 18, h: 8, s: 6 },
+    { x: -18, z: 26, h: 6, s: 5 }
+];
+function coast(a) {
+    return ISLAND_RADIUS + 4.2 * Math.sin(3 * a + .4) + 3.1 * Math.sin(7 * a - .8) + 1.8 * Math.cos(11 * a);
+}
+function heightAt(x, z, r) {
+    let y = .4 + .5 * Math.sin(x * .12) * Math.cos(z * .11) + .3 * Math.sin((x + z) * .18);
+    for (const h of hills) {
+        const dx = x - h.x, dz = z - h.z;
+        y += h.h * Math.exp(-(dx * dx + dz * dz) / (2 * h.s * h.s));
+    }
+    return y - Math.max(0, r - (ISLAND_RADIUS - 8)) * .18;
+}
+const rings = 130, segments = 220, positions = [], indices = [], colors = [], normals = [];
+for (let ri = 0; ri <= rings; ri++) {
+    const t = ri / rings;
+    for (let si = 0; si <= segments; si++) {
+        const a = si / segments * Math.PI * 2;
+        const r = t * coast(a) * (1 + .012 * Math.sin(a * 13 + t * 8) + .008 * Math.cos(a * 19 - t * 5));
+        const x = Math.cos(a) * r, z = Math.sin(a) * r, y = heightAt(x, z, r);
+        positions.push(x, y, z);
+        let c;
+        if (r > ISLAND_RADIUS - 3) c = [.78, .68, .47];
+        else if (y > 12) c = [.62, .62, .62];
+        else if (y > 6) c = [.39, .40, .34];
+        else if (y > 1.5) c = [.35, .48, .29];
+        else c = [.25, .48, .24];
+        const v = .96 + .04 * Math.sin(x * .6 + z * .5);
+        colors.push(c[0] * v, c[1] * v, c[2] * v, 1);
+        if (ri < rings && si < segments) {
+            const p = ri * (segments + 1) + si;
+            indices.push(p, p + segments + 1, p + 1, p + 1, p + segments + 1, p + segments + 2);
+        }
+    }
+}
+const terrain = new BABYLON.Mesh("natural island terrain", scene);
+const vd = new BABYLON.VertexData();
+vd.positions = positions;
+vd.indices = indices;
+vd.colors = colors;
+BABYLON.VertexData.ComputeNormals(positions, indices, normals);
+vd.normals = normals;
+vd.applyToMesh(terrain);
+const terrainMat = new BABYLON.StandardMaterial("terrain material", scene);
+terrainMat.diffuseColor = new BABYLON.Color3(1, 1, 1);
+terrainMat.specularColor = new BABYLON.Color3(.025, .025, .025);
+terrainMat.vertexColor = true;
+terrainMat.backFaceCulling = false;
+terrain.material = terrainMat;
+
+const base = BABYLON.MeshBuilder.CreateCylinder("island rock base", { diameter: ISLAND_RADIUS * 2.2, height: 3, tessellation: 96 }, scene);
+base.position.y = -1.6;
+base.material = rockMat;
+
+for (let i = 0; i < 60; i++) {
+    const a = i / 60 * Math.PI * 2 + .11 * Math.sin(i * 2.1);
+    const r = coast(a) + .5 + Math.random() * 2;
+    const b = BABYLON.MeshBuilder.CreateIcoSphere("shore rock " + i, { radius: 1.2 + Math.random() * 1.6, subdivisions: 1 }, scene);
+    b.position.set(Math.cos(a) * r, -.5 + Math.random() * .5, Math.sin(a) * r);
+    b.scaling.set(1.2, .75, .9);
+    b.rotation.y = i * .8;
+    b.material = rockMat;
+}
+
+function tree(x, z, s, light) {
+    const y = heightAt(x, z, Math.hypot(x, z));
+    if (y < 1.2 || y > 11) return;
+    const tr = BABYLON.MeshBuilder.CreateCylinder("tree trunk", { height: 1.25 * s, diameterTop: .16 * s, diameterBottom: .25 * s, tessellation: 7 }, scene);
+    tr.position.set(x, y + .62 * s, z);
+    tr.material = trunkMat;
+    const crown = BABYLON.MeshBuilder.CreateSphere("tree crown", { diameter: 1.55 * s, segments: 7 }, scene);
+    crown.position.set(x, y + 1.55 * s, z);
+    crown.scaling.y = 1.15;
+    crown.material = light ? leaf2 : leafMat;
+}
+let treesPlaced = 0;
+let attempts = 0;
+while (treesPlaced < 180 && attempts < 1000) {
+    attempts++;
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * (ISLAND_RADIUS - 6);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const villageSpots = [[0, 8], [-20, 0], [18, 15], [0, -5]];
+    let tooClose = false;
+    for (const vs of villageSpots) {
+        if (Math.hypot(x - vs[0], z - vs[1]) < 8) { tooClose = true; break; }
+    }
+    if (tooClose) continue;
+    tree(x, z, .8 + Math.random() * .6, Math.random() < .3);
+    treesPlaced++;
+}
+
+// ---------- SEVİYE SİSTEMİ (Kamera sınırları ada boyutuna göre) ----------
+let currentLevel = 1;
+const regions = [
+    { min: 1,   max: 9,   name: "Başlangıç Koyu",  radiusMin: 15,  radiusMax: 110, fog: .0055, target: new BABYLON.Vector3(0, 3, 0) },
+    { min: 10,  max: 19,  name: "Orman Bölgesi",    radiusMin: 15,  radiusMax: 150, fog: .0045, target: new BABYLON.Vector3(0, 4, 0) },
+    { min: 20,  max: 29,  name: "Vadi ve Tepeler",  radiusMin: 15, radiusMax: 190, fog: .0035, target: new BABYLON.Vector3(0, 5, 0) },
+    { min: 30,  max: 99,  name: "Bütün Ada",        radiusMin: 15, radiusMax: 230, fog: .0030, target: new BABYLON.Vector3(0, 6, 0) },
+    { min: 100, max: 999, name: "Ada Efendisi",     radiusMin: 15, radiusMax: 260, fog: .0025, target: new BABYLON.Vector3(0, 7, 0) }
+];
+function getRegionForLevel(lvl) {
+    for (const r of regions) if (lvl >= r.min && lvl <= r.max) return r;
+    return regions[regions.length - 1];
+}
+function setLevel(lvl) {
+    currentLevel = Math.max(1, Math.floor(lvl));
+    const reg = getRegionForLevel(currentLevel);
+    camera.lowerRadiusLimit = reg.radiusMin;
+    camera.upperRadiusLimit = reg.radiusMax;
+    scene.fogDensity = reg.fog;
+    // Mevcut radius sınırların dışındaysa sınıra çek
+    if (camera.radius < reg.radiusMin) camera.radius = reg.radiusMin;
+    if (camera.radius > reg.radiusMax) camera.radius = reg.radiusMax;
+    // Kamera hedefini ilgili bölgeye çek
+    camera.setTarget(reg.target);
+    // UI güncelle
+    const lvlVal = document.getElementById("lvlVal");
+    const lvlRegion = document.getElementById("lvlRegion");
+    if (lvlVal) lvlVal.textContent = String(currentLevel);
+    if (lvlRegion) lvlRegion.textContent = reg.name;
+}
+window.setLevel = setLevel;
+window.getLevel = () => currentLevel;
+
+// ---------- DOKUNMATİK KAMERA ----------
+const pointers = new Map();
+let lastOne = null, lastPinch = null;
+const initial = { alpha: camera.alpha, beta: camera.beta, radius: camera.radius };
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+canvas.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) { lastOne = { x: e.clientX, y: e.clientY }; lastPinch = null; }
+    if (pointers.size === 2) {
+        const p = [...pointers.values()];
+        lastPinch = dist(p[0], p[1]);
+        lastOne = null;
+    }
+}, { passive: false });
+
+canvas.addEventListener("pointermove", e => {
+    if (!pointers.has(e.pointerId)) return;
+    e.preventDefault();
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1 && lastOne) {
+        const dx = e.clientX - lastOne.x;
+        const dy = e.clientY - lastOne.y;
+        camera.beta = BABYLON.Scalar.Clamp(camera.beta - dy * .004, .38, 1.48);
+        const touchY = (lastOne.y + e.clientY) * 0.5;
+        const isUpperHalf = touchY < canvas.clientHeight * 0.5;
+        if (isUpperHalf) camera.alpha += dx * .006;
+        else camera.alpha -= dx * .006;
+        lastOne = { x: e.clientX, y: e.clientY };
+    } else if (pointers.size === 2) {
+        const p = [...pointers.values()];
+        const d = dist(p[0], p[1]);
+        if (lastPinch && d > 0) camera.radius = BABYLON.Scalar.Clamp(camera.radius * lastPinch / d, camera.lowerRadiusLimit, camera.upperRadiusLimit);
+        lastPinch = d;
+    }
+}, { passive: false });
+
+function endPointer(e) {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 1) {
+        const p = [...pointers.values()][0];
+        lastOne = { x: p.x, y: p.y };
+        lastPinch = null;
+    } else if (pointers.size === 0) {
+        lastOne = null;
+        lastPinch = null;
+    } else if (pointers.size === 2) {
+        const p = [...pointers.values()];
+        lastPinch = dist(p[0], p[1]);
+    }
+}
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+canvas.addEventListener("lostpointercapture", endPointer);
+
+document.getElementById("resetCamera").addEventListener("click", () => {
+    const reg = getRegionForLevel(currentLevel);
+    camera.alpha = initial.alpha;
+    camera.beta = initial.beta;
+    camera.radius = Math.max(reg.radiusMin, Math.min(reg.radiusMax, 120));
+    camera.setTarget(reg.target);
+});
+
+// İlk seviye ayarı
+setLevel(1);
+
+engine.runRenderLoop(() => scene.render());
+window.addEventListener("resize", () => engine.resize());
+document.getElementById("loading").style.display = "none";
+})();
+</script>
+</body>
+</html>
